@@ -30,6 +30,16 @@ EXTRA_TRUNK_BRANCHES: dict[tuple[str, str, str], set[str]] = {
 }
 
 
+# GitHub organizations whose repositories hold agentic engineering work (agents,
+# plugins, orchestration and eval tooling such as opg-microsoft/wordengai-agents)
+# rather than product code. Their PRs are counted in a separate "Agentic" column.
+AGENTIC_GITHUB_ORGS = {"opg-microsoft"}
+
+
+def is_agentic(source: str, organization: str) -> bool:
+    return source == "GH" and organization.lower() in AGENTIC_GITHUB_ORGS
+
+
 def with_extra_trunks(
     trunk_map: dict[tuple[str, str, str], set[str]],
     extras: dict[tuple[str, str, str], set[str]] = EXTRA_TRUNK_BRANCHES,
@@ -404,6 +414,7 @@ def normalize_rows(
             "status": status,
             "targetRef": target,
             "isTrunk": is_trunk(pr_for_trunk, trunk_map),
+            "isAgentic": is_agentic(str(row["Source"]), str(row.get("Organization") or "")),
             "isChore": chore_kind is not None,
             "choreRuleKind": chore_kind,
             "mergeHours": (
@@ -466,6 +477,7 @@ def person_metrics(rows: list[dict[str, Any]], alias: str, start: date, end: dat
     return {
         "opened": len(opened),
         "merged": len(merged),
+        "agenticMerged": sum(1 for row in merged if row.get("isAgentic")),
         "active": len(active),
         "median": nearest_rank(hours, 0.5),
         "n": len(hours),
@@ -546,13 +558,13 @@ def render_markdown(
 
     overall_start, overall_end = windows[0]["start"], windows[-1]["end"]
     lines.extend(["", "## By direct report", ""])
-    lines.append("| Person | Opened | Merged | Active PRs | Median creation-to-merge (hrs) | Top repositories |")
-    lines.append("|---|---:|---:|---:|---|---|")
+    lines.append("| Person | Opened | Merged | Agentic | Active PRs | Median creation-to-merge (hrs) | Top repositories |")
+    lines.append("|---|---:|---:|---:|---:|---|---|")
     for person in people:
         item = person_metrics(rows, person.alias, overall_start, overall_end, now)
         display = person.name + (f" ({person.note})" if person.note else "")
         lines.append(
-            f"| {display} | {item['opened']} | {item['merged']} | {item['active']} | "
+            f"| {display} | {item['opened']} | {item['merged']} | {item['agenticMerged']} | {item['active']} | "
             f"{fmt_num(item['median'])} (n={item['n']}) | {', '.join(item['repos']) or 'n/a'} |"
         )
 
@@ -582,6 +594,8 @@ def render_markdown(
         "- Included databases: `AzureActiveDirectory`, `AzureDevOps`, and `GitHub.EMU`. `GitHub.Proxima` is explicitly excluded.",
         f"- Source rows: {len(rows)} deduplicated PRs ({ado_count} ADO, {gh_count} GitHub); {chore_count} classified as chores.",
         "- ADX performs date pruning, identity resolution, and snapshot deduplication. Python reuses EngPulse's chore, trunk, and weekend-hour rules.",
+        "- Agentic counts merged PRs in GitHub repositories of " + ", ".join(sorted(AGENTIC_GITHUB_ORGS))
+        + " (agents, plugins and tooling such as wordengai-agents). They are included in Merged.",
         f"- Runtime: {elapsed:.1f} seconds.",
         "",
     ])
@@ -651,7 +665,7 @@ const inPeriod=(s,p)=>{{const d=dt(s);return d&&d>=new Date(p.start+"T00:00:00Z"
 const usable=r=>r.isTrunk&&!r.isChore;
 const nearest=(a,p)=>a.length?[...a].sort((x,y)=>x-y)[Math.max(0,Math.ceil(p*a.length)-1)]:null;
 const fmt=(v,d=1)=>v==null?"n/a":Number(v).toFixed(d);
-function metrics(rows,p){{const opened=rows.filter(r=>usable(r)&&inPeriod(r.created,p));const merged=rows.filter(r=>usable(r)&&r.status==="completed"&&inPeriod(r.closed,p));const h=merged.map(r=>r.mergeHours).filter(v=>v!=null);const c=new Set([...opened,...merged].map(r=>r.author));return{{opened:opened.length,merged:merged.length,rate:opened.length?100*merged.length/opened.length:null,contributors:c.size,median:nearest(h,.5),p80:nearest(h,.8),n:h.length}}}}
+function metrics(rows,p){{const opened=rows.filter(r=>usable(r)&&inPeriod(r.created,p));const merged=rows.filter(r=>usable(r)&&r.status==="completed"&&inPeriod(r.closed,p));const h=merged.map(r=>r.mergeHours).filter(v=>v!=null);const c=new Set([...opened,...merged].map(r=>r.author));return{{opened:opened.length,merged:merged.length,agentic:merged.filter(r=>r.isAgentic).length,rate:opened.length?100*merged.length/opened.length:null,contributors:c.size,median:nearest(h,.5),p80:nearest(h,.8),n:h.length}}}}
 const selector=document.getElementById("period");
 data.windows.forEach((p,i)=>selector.add(new Option(p.label+(p.current?" (WTD)":""),String(i))));
 selector.add(new Option("All five weeks","all")); selector.value=String(data.windows.length-1);
@@ -665,7 +679,7 @@ function render(){{
  ["Active contributors",m.contributors],["Median merge hours",fmt(m.median)],["P80 merge hours",fmt(m.p80)+" (n="+m.n+")"]
  ].map(x=>`<div class="card"><div class="muted">${{x[0]}}</div><div class="value">${{x[1]}}</div></div>`).join("");
  const people=data.people.map(person=>{{const own=data.rows.filter(r=>r.author===person.alias);const pm=metrics(own,p);const active=own.filter(r=>usable(r)&&r.status==="active"&&inPeriod(r.created,p)).length;return{{person,pm,active}}}});
- document.getElementById("people").innerHTML=`<table><thead><tr><th>Person</th><th>Opened</th><th>Merged</th><th>Active</th><th>Median hours</th></tr></thead><tbody>${{people.map(x=>{{const expanded=selectedPerson===x.person.alias;return `<tr><td><button class="person" data-alias="${{esc(x.person.alias)}}" aria-expanded="${{expanded}}">${{esc(x.person.name)}}</button>${{x.person.note?`<div class="muted">${{esc(x.person.note)}}</div>`:""}}</td><td>${{x.pm.opened}}</td><td>${{x.pm.merged}}</td><td>${{x.active}}</td><td>${{fmt(x.pm.median)}} (n=${{x.pm.n}})</td></tr>${{expanded?`<tr class="detail-row"><td colspan="5"><div class="detail-wrap">${{detailHtml(x.person.alias,p)}}</div></td></tr>`:""}}`}}).join("")}}</tbody></table>`;
+ document.getElementById("people").innerHTML=`<table><thead><tr><th>Person</th><th>Opened</th><th>Merged</th><th title="Merged PRs in agentic GitHub repositories; included in Merged">Agentic</th><th>Active</th><th>Median hours</th></tr></thead><tbody>${{people.map(x=>{{const expanded=selectedPerson===x.person.alias;return `<tr><td><button class="person" data-alias="${{esc(x.person.alias)}}" aria-expanded="${{expanded}}">${{esc(x.person.name)}}</button>${{x.person.note?`<div class="muted">${{esc(x.person.note)}}</div>`:""}}</td><td>${{x.pm.opened}}</td><td>${{x.pm.merged}}</td><td>${{x.pm.agentic}}</td><td>${{x.active}}</td><td>${{fmt(x.pm.median)}} (n=${{x.pm.n}})</td></tr>${{expanded?`<tr class="detail-row"><td colspan="6"><div class="detail-wrap">${{detailHtml(x.person.alias,p)}}</div></td></tr>`:""}}`}}).join("")}}</tbody></table>`;
  document.querySelectorAll("button.person").forEach(b=>b.onclick=()=>{{selectedPerson=selectedPerson===b.dataset.alias?"":b.dataset.alias;render()}});
  const weekly=data.windows.map(w=>({{w,m:metrics(data.rows,w)}}));const max=Math.max(1,...weekly.map(x=>Math.max(x.m.opened,x.m.merged)));
  document.getElementById("trends").innerHTML=weekly.map((x,i)=>`<div class="bar ${{selector.value===String(i)?"selected":""}}"><div>${{esc(x.w.label)}}${{x.w.current?" (WTD)":""}}</div><div><div class="track"><div class="fill" style="width:${{100*x.m.merged/max}}%"></div></div></div><div>${{x.m.merged}}</div></div>`).join("");

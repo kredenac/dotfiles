@@ -119,6 +119,38 @@ class GenerateTests(unittest.TestCase):
         self.assertIn("refs/heads/agents/word-copilot-oncall", octo)
         self.assertNotIn(("github.com", "opg-microsoft", "octo-agent"), registry)
 
+    def test_agentic_column_counts_merged_opg_github_prs(self):
+        self.assertTrue(MODULE.is_agentic("GH", "opg-microsoft"))
+        self.assertFalse(MODULE.is_agentic("ADO", "opg-microsoft"))
+        self.assertFalse(MODULE.is_agentic("GH", "other-org"))
+        now = datetime(2026, 9, 16, tzinfo=timezone.utc)
+        base = {
+            "author": "a",
+            "authorName": "Person A",
+            "source": "GH",
+            "created": "2026-09-14T10:00:00Z",
+            "closed": "2026-09-15T10:00:00Z",
+            "status": "completed",
+            "isTrunk": True,
+            "isChore": False,
+            "mergeHours": 24.0,
+            "title": "PR",
+            "url": "https://example.test/pr",
+        }
+        rows = [
+            {**base, "repository": "opg-microsoft/wordengai-agents", "isAgentic": True},
+            {**base, "repository": "office/Office", "isAgentic": False},
+        ]
+        markdown = MODULE.render_markdown(
+            "Manager", "manager", [MODULE.Person("a", "Person A")], rows,
+            MODULE.week_windows(now), now, "commit", 1.0,
+        )
+        self.assertIn("| Person | Opened | Merged | Agentic |", markdown)
+        self.assertIn("| Person A | 2 | 2 | 1 |", markdown)
+        html = MODULE.render_html("Manager", [MODULE.Person("a", "Person A")], rows, MODULE.week_windows(now), now)
+        self.assertIn("<th title=", html)
+        self.assertIn("x.pm.agentic", html)
+
     def test_monday_summary_describes_latest_seven_day_period(self):
         now = datetime(2026, 9, 28, 12, tzinfo=timezone.utc)
         text = MODULE.summary([], MODULE.week_windows(now), now, "Manager")
