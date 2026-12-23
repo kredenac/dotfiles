@@ -109,13 +109,17 @@ def import_engpulse(engpulse: Path):
         sys.path.insert(0, str(path))
     from _ado_helpers import KustoPartialResultError, get_kusto_access_token, kusto_query
     from chore_filter import chore_rule_kind
+    from kusto_request import KustoRequest
     from pr_aggregates import business_hours_between
     from trunk_refs import is_trunk, load_trunk_map
+
+    def run_query(cluster: str, database: str, query: str, **kwargs):
+        return kusto_query(cluster, database, KustoRequest(query), **kwargs)
 
     return (
         KustoPartialResultError,
         get_kusto_access_token,
-        kusto_query,
+        run_query,
         chore_rule_kind,
         business_hours_between,
         is_trunk,
