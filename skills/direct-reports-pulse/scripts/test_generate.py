@@ -93,6 +93,8 @@ class GenerateTests(unittest.TestCase):
         self.assertNotIn('id="drillTitle"', html)
         self.assertNotIn("<th>Area</th>", html)
         self.assertNotIn('"area":', html)
+        self.assertIn('trendCard("Team total (including manager)",data.rows', html)
+        self.assertIn("trendCard(person.name,rows", html)
 
     def test_markdown_omits_area_column(self):
         now = datetime(2026, 9, 16, tzinfo=timezone.utc)

@@ -650,15 +650,19 @@ button.person{{border:0;background:none;color:var(--accent);cursor:pointer;paddi
 button.person::before{{content:"▸";display:inline-block;width:16px;color:var(--muted)}}
 button.person[aria-expanded="true"]::before{{content:"▾";color:var(--accent)}}
 tr.detail-row td{{padding:0;background:#f8fafc}} .detail-wrap{{padding:12px 16px 16px 26px}}
-.bars{{display:grid;gap:8px}} .bar{{display:grid;grid-template-columns:210px 1fr 52px;gap:8px;align-items:center}}
-.track{{height:12px;background:#e5e9ef;border-radius:8px;overflow:hidden}} .fill{{height:100%;background:#7b8797}}
-.bar.selected .fill{{background:var(--accent)}} a{{color:var(--accent)}} .hidden{{display:none}}
+.trend-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;margin-top:12px}}
+.legend{{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:12px}} .key{{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}}
+.opened{{background:#f59e0b}} .merged{{background:var(--accent)}}
+.weeks{{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;margin-top:8px}} .week{{text-align:center;border-radius:6px;padding:4px 2px}}
+.week.selected{{background:#e8effd}} .cols{{display:flex;justify-content:center;align-items:flex-end;gap:3px;height:110px;border-bottom:1px solid #8791a1}}
+.team .cols{{height:190px}} .col{{flex:0 1 26px;min-width:0;font-size:12px;font-weight:600}} .team .col{{flex-basis:54px;font-size:14px}}
+.col i{{display:block;border-radius:3px 3px 0 0}} .week-label{{font-size:12px;margin-top:4px}} a{{color:var(--accent)}} .hidden{{display:none}}
 </style></head><body><main>
 <h1>{title}</h1><div id="subtitle" class="muted"></div>
 <div class="controls"><label for="period">Period</label><select id="period"></select></div>
 <section><h2>Team snapshot</h2><div id="snapshot" class="grid"></div></section>
 <section><h2>By direct report</h2><div id="people"></div></section>
-<section><h2>Weekly trends</h2><div id="trends" class="bars"></div></section>
+<section><h2>Weekly trends</h2><div id="trends"></div></section>
 <section><h2>Notable work</h2><div id="notable"></div></section>
 </main><script id="pulse-data" type="application/json">{json_for_script(payload)}</script>
 <script>
@@ -685,9 +689,20 @@ function render(){{
  const people=data.people.map(person=>{{const own=data.rows.filter(r=>r.author===person.alias);const pm=metrics(own,p);const active=own.filter(r=>usable(r)&&r.status==="active"&&inPeriod(r.created,p)).length;return{{person,pm,active}}}});
  document.getElementById("people").innerHTML=`<table><thead><tr><th>Person</th><th>Opened</th><th>Merged</th><th title="Merged PRs in agentic GitHub repositories; included in Merged">Agentic</th><th>Active</th><th>Median hours</th></tr></thead><tbody>${{people.map(x=>{{const expanded=selectedPerson===x.person.alias;return `<tr><td><button class="person" data-alias="${{esc(x.person.alias)}}" aria-expanded="${{expanded}}">${{esc(x.person.name)}}</button>${{x.person.note?`<div class="muted">${{esc(x.person.note)}}</div>`:""}}</td><td>${{x.pm.opened}}</td><td>${{x.pm.merged}}</td><td>${{x.pm.agentic}}</td><td>${{x.active}}</td><td>${{fmt(x.pm.median)}} (n=${{x.pm.n}})</td></tr>${{expanded?`<tr class="detail-row"><td colspan="6"><div class="detail-wrap">${{detailHtml(x.person.alias,p)}}</div></td></tr>`:""}}`}}).join("")}}</tbody></table>`;
  document.querySelectorAll("button.person").forEach(b=>b.onclick=()=>{{selectedPerson=selectedPerson===b.dataset.alias?"":b.dataset.alias;render()}});
- const weekly=data.windows.map(w=>({{w,m:metrics(data.rows,w)}}));const max=Math.max(1,...weekly.map(x=>Math.max(x.m.opened,x.m.merged)));
- document.getElementById("trends").innerHTML=weekly.map((x,i)=>`<div class="bar ${{selector.value===String(i)?"selected":""}}"><div>${{esc(x.w.label)}}${{x.w.current?" (WTD)":""}}</div><div><div class="track"><div class="fill" style="width:${{100*x.m.merged/max}}%"></div></div></div><div>${{x.m.merged}}</div></div>`).join("");
+ renderTrends();
  renderNotable(p);
+}}
+const weekName=w=>new Date(w.start+"T00:00:00Z").toLocaleDateString("en-US",{{month:"short",day:"numeric",timeZone:"UTC"}});
+function trendCard(name,rows,cls){{
+ const weekly=data.windows.map(w=>metrics(rows,w)),max=Math.max(1,...weekly.flatMap(m=>[m.opened,m.merged])),height=cls?160:84;
+ const col=(kind,n)=>`<div class="col">${{n}}<i class="${{kind}}" style="height:${{n?Math.max(2,Math.round(height*n/max)):0}}px"></i></div>`;
+ return `<div class="card ${{cls}}"><strong>${{esc(name)}}</strong><div class="weeks">${{weekly.map((m,i)=>{{const w=data.windows[i];return `<div class="week ${{selector.value===String(i)?"selected":""}}" title="${{esc(w.label)}}: ${{m.opened}} opened, ${{m.merged}} merged"><div class="cols">${{col("opened",m.opened)}}${{col("merged",m.merged)}}</div><div class="week-label">${{weekName(w)}}${{w.current?"<br>(so far)":""}}</div></div>`}}).join("")}}</div></div>`;
+}}
+function renderTrends(){{
+ const all={{start:data.windows[0].start,end:data.windows.at(-1).end}},active=[],idle=[];
+ data.people.forEach(person=>{{const rows=data.rows.filter(r=>r.author===person.alias),m=metrics(rows,all);m.opened||m.merged?active.push(trendCard(person.name,rows,"")):idle.push(person.name)}});
+ document.getElementById("trends").innerHTML=`<div class="legend"><span><span class="key opened"></span>Opened PRs</span><span><span class="key merged"></span>Merged PRs</span><span>Weeks start on Monday. Each chart has its own scale, so compare people by the numbers, not bar height.</span></div>`
+  +trendCard("Team total (including manager)",data.rows,"team")+`<div class="trend-grid">${{active.join("")}}</div>`+(idle.length?`<p>No PRs in these weeks: ${{esc(idle.join(", "))}}</p>`:"");
 }}
 function detailHtml(alias,p){{const rows=data.rows.filter(r=>r.author===alias&&usable(r)&&(inPeriod(r.created,p)||inPeriod(r.closed,p)));return rows.length?`<table><thead><tr><th>Repository</th><th>PR</th><th>Status</th><th>Opened</th><th>Merged</th><th>Hours</th></tr></thead><tbody>${{rows.map(r=>`<tr><td>${{esc(r.repository)}}</td><td><a href="${{esc(r.url)}}" target="_blank" rel="noreferrer">${{esc(r.title)}}</a></td><td>${{esc(r.status)}}</td><td>${{esc((r.created||"").slice(0,10))}}</td><td>${{esc((r.closed||"").slice(0,10))}}</td><td>${{fmt(r.mergeHours)}}</td></tr>`).join("")}}</tbody></table>`:`<div class="card muted">No qualifying PRs in this period.</div>`}}
 function renderNotable(p){{const merged=data.rows.filter(r=>usable(r)&&r.status==="completed"&&inPeriod(r.closed,p));const groups={{}};merged.forEach(r=>(groups[r.repository]??=[]).push(r));const entries=Object.entries(groups).sort((a,b)=>b[1].length-a[1].length).slice(0,7);document.getElementById("notable").innerHTML=entries.length?entries.map(([repo,rows])=>`<div class="card"><strong>${{esc(repo)}}</strong> - ${{rows.length}} merged PRs<br>${{rows.slice(0,3).map(r=>`<a href="${{esc(r.url)}}" target="_blank" rel="noreferrer">${{esc(r.title)}}</a>`).join("; ")}}</div>`).join(""):`<div class="card muted">No merged non-chore PRs in this period.</div>`}}
